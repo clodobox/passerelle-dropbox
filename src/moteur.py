@@ -305,13 +305,13 @@ class Jobs:
     def _run(self, job):
         if job.before:
             job.before()
+        at_start = free_space(job.guard[0]) if job.guard else 0     # avant que rclone n'écrive
         job.proc = subprocess.Popen(
             command(*job.args, "--use-json-log", "--stats", "500ms", "--stats-log-level", "NOTICE"),
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace",
             stdin=subprocess.DEVNULL)
         if job.cancelled:
             job.stop()
-        at_start = free_space(job.guard[0]) if job.guard else 0
         stats, errors = {}, []
         for line in job.proc.stderr:
             try:
@@ -331,7 +331,10 @@ class Jobs:
             elif entry.get("level") in ("error", "critical", "fatal"):
                 errors.append(f"{entry.get('object', '')} {entry.get('msg', '')}".strip())
             errors = errors[-50:]
-        return job.proc.wait() == 0 and not job.space, stats, errors
+        code = job.proc.wait()
+        if job.args[0] == "bisync" and (job.space or job.cancelled):
+            clean_partials(job.args[2])     # rclone, coupé net, n'a pas pu le faire
+        return code == 0 and not job.space, stats, errors
 
 
 NO_SPACE = r"no space left|file too big for remaining disk space|not enough (?:free |disk )?space"
@@ -551,6 +554,22 @@ def clean_locks():
                 pass                        # rclone l'ignorera de lui-même après 2 minutes
 
 
+def clean_partials(local):
+    """Retire les morceaux de téléchargements coupés ; rend la taille de ce qui reste."""
+    size = 0
+    for folder, _dirs, files in os.walk(local):
+        for name in files:
+            full = os.path.join(folder, name)
+            try:
+                if PARTIAL.search(name):
+                    os.remove(full)
+                else:
+                    size += os.lstat(full).st_size
+            except OSError:
+                pass
+    return size
+
+
 def prepare_pin(p, settings, make_room):
     """Avant une synchronisation : dossier présent, restes nettoyés, place suffisante."""
     if p["ready"] and not os.path.isdir(p["local"]):
@@ -558,17 +577,7 @@ def prepare_pin(p, settings, make_room):
                              p["local"]))
     os.makedirs(p["local"], exist_ok=True)
     clean_locks()
-    have = 0
-    for folder, _dirs, files in os.walk(p["local"]):
-        for f in files:
-            full = os.path.join(folder, f)
-            try:
-                if PARTIAL.search(f):
-                    os.remove(full)         # morceau d'un téléchargement coupé
-                else:
-                    have += os.lstat(full).st_size
-            except OSError:
-                pass
+    have = clean_partials(p["local"])
     need = 0
     if not p["ready"]:
         total = json.loads(call("size", f"{p['remote']}:{p['folder']}", "--json", timeout=1800))["bytes"]

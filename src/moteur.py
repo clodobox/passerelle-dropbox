@@ -13,9 +13,8 @@ from hashlib import sha1
 
 from langue import CONFIG_DIR, DECIMAL, SETTINGS, T
 
-APP_ID = "io.github.passerelle.Dropbox"
 APP_NAME = T("Passerelle pour Dropbox")
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 BUNDLED = "/usr/lib/passerelle-dropbox/rclone"
 REMOTE_TYPES = ("dropbox",)
 

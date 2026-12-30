@@ -12,8 +12,10 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import GLib  # noqa: E402
 
-# Avant le chargement de GTK : la barre des tâches s'en sert pour trouver l'icône.
-GLib.set_prgname("passerelle-dropbox")
+# Avant le chargement de GTK. Un seul identifiant partout (fenêtre, application, fichier .desktop),
+# sinon certaines barres des tâches croient voir deux programmes.
+APP_ID = "io.github.passerelle.Dropbox"
+GLib.set_prgname(APP_ID)
 
 from gi.repository import Gdk, Gio, Gtk, Pango  # noqa: E402
 
@@ -1272,11 +1274,29 @@ class Window(Gtk.ApplicationWindow):
 
 # ------------------------------------------------------------------ icône de la barre
 
+if AppIndicator:
+    class Indicator(AppIndicator.Indicator):
+        """Sans l'icône de secours de la bibliothèque : elle pouvait faire doublon avec la vraie."""
+
+        def do_fallback(self):
+            return Gtk.StatusIcon(visible=False)
+
+        def do_unfallback(self, icon):
+            icon.set_visible(False)
+
+
 class Tray:
-    """Icône près de l'horloge : état d'un coup d'œil et accès rapide."""
+    """Icône près de l'horloge : état d'un coup d'œil et accès rapide.
+
+    À l'ouverture de session, le bureau peut n'être prêt à l'afficher qu'après nous. On attend donc
+    qu'il s'annonce ; s'il ne le fait pas (vieux bureaux), une icône classique prend le relais."""
+
+    WATCHER = "org.kde.StatusNotifierWatcher"
+    PATIENCE = 15                               # secondes
 
     def __init__(self, app):
         self.app, self.state = app, None
+        self.indicator = self.classic = None
         self.menu = Gtk.Menu()
         self.status = Gtk.MenuItem(label="…", sensitive=False)
         self.menu.append(self.status)
@@ -1293,37 +1313,59 @@ class Tray:
             self.actions.append(item)
         self.menu.show_all()
         if AppIndicator:
-            self.icon = AppIndicator.Indicator.new(
-                "passerelle-dropbox", "passerelle-dropbox", AppIndicator.IndicatorCategory.APPLICATION_STATUS)
-            self.icon.set_title(m.APP_NAME)
-            self.icon.set_menu(self.menu)
-            self.icon.set_secondary_activate_target(self.actions[1])     # clic du milieu
-            self.icon.set_status(AppIndicator.IndicatorStatus.ACTIVE)
+            Gio.bus_watch_name(Gio.BusType.SESSION, self.WATCHER, Gio.BusNameWatcherFlags.NONE,
+                               lambda *_: self.use_indicator(), None)
+            GLib.timeout_add_seconds(self.PATIENCE, self.use_classic)
         else:
-            self.icon = Gtk.StatusIcon(title=m.APP_NAME)
-            self.icon.connect("activate", lambda *_: app.win.present())
-            self.icon.connect("popup-menu", lambda i, b, t: self.menu.popup(
+            self.use_classic()
+
+    def use_indicator(self):
+        if self.classic:
+            self.classic.set_visible(False)
+            self.classic = None
+        if self.indicator:
+            return
+        self.indicator = Indicator(id="passerelle-dropbox", icon_name="passerelle-dropbox",
+                                   category="ApplicationStatus")
+        self.indicator.set_title(m.APP_NAME)
+        self.indicator.set_menu(self.menu)
+        self.indicator.set_secondary_activate_target(self.actions[1])       # clic du milieu
+        self.draw()
+        self.indicator.set_status(AppIndicator.IndicatorStatus.ACTIVE)
+
+    def use_classic(self):
+        if not self.indicator and not self.classic:
+            self.classic = Gtk.StatusIcon(title=m.APP_NAME)
+            self.classic.connect("activate", lambda *_: self.app.win.present())
+            self.classic.connect("popup-menu", lambda i, b, t: self.menu.popup(
                 None, None, Gtk.StatusIcon.position_menu, i, b, t))
+            self.draw()
+        return False
 
     def show(self, name, text, connected):
-        if self.state == (name, text, connected):
+        if self.state != (name, text, connected):
+            self.state = name, text, connected
+            self.status.set_label(text)
+            for item in (self.actions[0], self.actions[2]):
+                item.set_sensitive(connected)
+            self.draw()
+
+    def draw(self):
+        if not self.state:
             return
-        self.state = name, text, connected
-        self.status.set_label(text)
-        for item in (self.actions[0], self.actions[2]):
-            item.set_sensitive(connected)
-        if AppIndicator:
-            self.icon.set_icon_full(name, text)
-        else:
-            self.icon.set_from_icon_name(name)
-            self.icon.set_tooltip_text(text)
+        name, text, _connected = self.state
+        if self.indicator:
+            self.indicator.set_icon_full(name, text)
+        if self.classic:
+            self.classic.set_from_icon_name(name)
+            self.classic.set_tooltip_text(text)
 
 
 # ------------------------------------------------------------------ application
 
 class App(Gtk.Application):
     def __init__(self):
-        super().__init__(application_id=m.APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.win = None
         self.names, self.remote, self.login_proc = [], None, None
         self.mounts, self.mounting, self.retry = {}, set(), {}
@@ -1775,7 +1817,7 @@ class App(Gtk.Application):
 
 
 def main():
-    Gdk.set_program_class("passerelle-dropbox")
+    Gdk.set_program_class(APP_ID)
     GLib.set_application_name(m.APP_NAME)
     app = App()
     status = app.run(sys.argv)

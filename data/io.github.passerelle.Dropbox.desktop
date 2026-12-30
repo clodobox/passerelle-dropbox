@@ -13,4 +13,4 @@ Categories=Network;FileTransfer;GTK;
 Keywords=dropbox;rclone;cloud;backup;sync;
 Keywords[fr]=dropbox;rclone;cloud;nuage;sauvegarde;synchronisation;
 StartupNotify=true
-StartupWMClass=passerelle-dropbox
+StartupWMClass=io.github.passerelle.Dropbox

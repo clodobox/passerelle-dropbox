@@ -30,6 +30,7 @@ Xvfb $DISPLAY -screen 0 1000x760x24 >/dev/null 2>&1 & XVFB=$!; sleep 1
 openbox >/dev/null 2>&1 & WM=$!
 check "sign-in window" "CONNEXION OK" "${login[@]}" dbus-run-session $PY tests/connexion_test.py
 check "upgrade from 1.3" "MIGRATION OK" $PY tests/migration_test.py
+check "single tray icon" "ICONE OK" dbus-run-session $PY tests/icone_test.py
 check "language switch" "LANGUE OK" dbus-run-session $PY tests/changement_langue_test.py
 check "files, streaming, copies" "UI OK" dbus-run-session $PY tests/ui_test.py
 TESTHOME=$(mktemp -d); mount -t tmpfs -o size=400M tmpfs "$TESTHOME" || exit 1

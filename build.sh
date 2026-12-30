@@ -23,7 +23,7 @@ fi
 install -Dm755 "$RCLONE" "$R/usr/lib/$P/rclone"
 install -Dm644 -t "$R/usr/share/$P" src/*.py
 install -Dm644 -t "$R/usr/share/$P/lang" src/lang/*.json
-install -Dm644 data/$P.desktop "$R/usr/share/applications/$P.desktop"
+install -Dm644 -t "$R/usr/share/applications" data/*.desktop
 install -Dm644 -t "$R/usr/share/icons/hicolor/scalable/apps" data/*.svg
 install -Dm644 data/copyright "$R/usr/share/doc/$P/copyright"
 install -d "$R/usr/bin" "$R/DEBIAN" dist

@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.4.1
+- Fixes the application showing two icons: the tray icon is only created once the desktop is ready for it, and the application uses a single identifier everywhere.
+
 ## 1.4.0
 - A single Dropbox folder: online files and offline folders are now in the same place (`~/Dropbox`). The two folders of earlier versions are merged automatically.
 - Offline folders stay reachable in it without Internet, and when streaming is off.

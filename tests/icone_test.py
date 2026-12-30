@@ -18,12 +18,17 @@ class A:
     def __getattr__(self,n): return lambda *a:None
 p.Tray.PATIENCE=2; loop=GLib.MainLoop()
 def wait(ms): GLib.timeout_add(ms,loop.quit); loop.run()
+def until(f):                    # les minuteurs de GLib sont arrondis à la seconde
+    for _ in range(60):
+        if f(): break
+        wait(100)
+    wait(500)
 count=lambda t: sum(i.get_visible() for i in made)+bool(t.indicator)
 new=lambda: (seen.clear(),made.clear(),p.Tray(A()))[2]
-t=new(); t.show("passerelle-dropbox","x",True); wait(1000); assert count(t)==0,"attendre le bureau"
-wait(1500); assert count(t)==1 and t.classic,"icône classique en relais"
-name=own(); wait(1000); assert count(t)==1 and t.indicator and not t.classic and len(seen)==1,(count(t),seen)
+t=new(); t.show("passerelle-dropbox","x",True); wait(500); assert count(t)==0,"attendre le bureau"
+until(lambda: t.classic); assert count(t)==1 and t.classic,"icône classique en relais"
+name=own(); until(lambda: seen); assert count(t)==1 and t.indicator and not t.classic and len(seen)==1,(count(t),seen)
 Gio.bus_unown_name(name); wait(1500); assert count(t)<=1,"barre redémarrée"
-seen.clear(); name=own(); wait(1000); assert count(t)==1 and len(seen)==1,(count(t),seen)
-t.indicator.set_status(p.AppIndicator.IndicatorStatus.PASSIVE); t=new(); wait(3000); assert count(t)==1 and t.indicator and not made,"bureau déjà prêt"
+seen.clear(); name=own(); until(lambda: seen); assert count(t)==1 and len(seen)==1,(count(t),seen)
+t.indicator.set_status(p.AppIndicator.IndicatorStatus.PASSIVE); t=new(); wait(4000); assert count(t)==1 and t.indicator and not made,"bureau déjà prêt"
 print("ICONE OK")

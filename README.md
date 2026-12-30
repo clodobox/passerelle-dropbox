@@ -45,7 +45,7 @@ The tests run against a simulated Dropbox (sign-in, transfers, streaming, sync c
 sudo ./tests/run.sh
 ```
 
-Pushing a tag such as `v1.3.0` builds the package and publishes a release.
+Creating a release on GitHub with a tag such as `v1.4.1` (or pushing that tag) builds the package, tests it and attaches it to the release.
 
 ## Add a language
 

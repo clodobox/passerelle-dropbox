@@ -45,7 +45,7 @@ Les tests utilisent un Dropbox simulé (connexion, transferts, streaming, confli
 sudo ./tests/run.sh
 ```
 
-Pousser une étiquette comme `v1.3.0` construit le paquet et publie une version.
+Créer une version sur GitHub avec une étiquette comme `v1.4.1` (ou pousser cette étiquette) construit le paquet, le teste et l'ajoute à la version.
 
 ## Ajouter une langue
 

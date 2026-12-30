@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Passerelle for Dropbox
+Name[fr]=Passerelle pour Dropbox
+GenericName=Dropbox manager
+GenericName[fr]=Gestionnaire Dropbox
+Comment=Browse, stream and sync your files with Dropbox
+Comment[fr]=Parcourir, ouvrir et synchroniser vos fichiers avec Dropbox
+Exec=passerelle-dropbox
+Icon=passerelle-dropbox
+Terminal=false
+Categories=Network;FileTransfer;GTK;
+Keywords=dropbox;rclone;cloud;backup;sync;
+Keywords[fr]=dropbox;rclone;cloud;nuage;sauvegarde;synchronisation;
+StartupNotify=true
+StartupWMClass=passerelle-dropbox

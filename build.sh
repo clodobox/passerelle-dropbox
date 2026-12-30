@@ -24,7 +24,7 @@ install -Dm755 "$RCLONE" "$R/usr/lib/$P/rclone"
 install -Dm644 -t "$R/usr/share/$P" src/*.py
 install -Dm644 -t "$R/usr/share/$P/lang" src/lang/*.json
 install -Dm644 data/$P.desktop "$R/usr/share/applications/$P.desktop"
-install -Dm644 data/$P.svg "$R/usr/share/icons/hicolor/scalable/apps/$P.svg"
+install -Dm644 -t "$R/usr/share/icons/hicolor/scalable/apps" data/*.svg
 install -Dm644 data/copyright "$R/usr/share/doc/$P/copyright"
 install -d "$R/usr/bin" "$R/DEBIAN" dist
 printf '#!/bin/sh\nexec /usr/bin/python3 /usr/share/%s/passerelle.py "$@"\n' $P > "$R/usr/bin/$P"
@@ -37,7 +37,7 @@ Architecture: amd64
 Maintainer: clodobox <36227432+clodobox@users.noreply.github.com>
 Homepage: https://github.com/clodobox/passerelle-dropbox
 Installed-Size: $(du -sk "$R/usr" | cut -f1)
-Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-3.0, librsvg2-common, fuse3 | fuse, ca-certificates, xdg-utils
+Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-3.0, librsvg2-common, gir1.2-ayatanaappindicator3-0.1, fuse3 | fuse, ca-certificates, xdg-utils
 Section: net
 Priority: optional
 Description: Simple graphical Dropbox manager with rclone included

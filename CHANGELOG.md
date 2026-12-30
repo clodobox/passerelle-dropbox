@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0
+- A single Dropbox folder: online files and offline folders are now in the same place (`~/Dropbox`). The two folders of earlier versions are merged automatically.
+- Offline folders stay reachable in it without Internet, and when streaming is off.
+- Icon in the system tray showing the current state, with a quick menu.
+- The window now shows the right icon in the taskbar.
+
 ## 1.3.0
 - English and French interface, chosen from the system language or in the menu.
 

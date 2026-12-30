@@ -5,6 +5,7 @@
 cd "$(dirname "$0")/.." || exit 1
 PY=${PYTHON:-/usr/bin/python3}; export SHOTS=${SHOTS:-$(mktemp -d)}; mkdir -p "$SHOTS"
 export GTK_THEME=Adwaita LANG=C.UTF-8 PASSERELLE_LANG=${PASSERELLE_LANG:-fr} PYTHONDONTWRITEBYTECODE=1
+unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME   # each test gets its own HOME
 failed=0
 BIN=$(mktemp -d); mkdir "$BIN/browser" "$BIN/none"; export NOBROWSER=$BIN/none
 printf '#!/bin/sh\nsleep 1\nexec curl -sL --noproxy 127.0.0.1 "$1" >/dev/null\n' > "$BIN/browser/xdg-open"
@@ -28,6 +29,7 @@ export DISPLAY=:${DISPLAY_NUMBER:-81}
 Xvfb $DISPLAY -screen 0 1000x760x24 >/dev/null 2>&1 & XVFB=$!; sleep 1
 openbox >/dev/null 2>&1 & WM=$!
 check "sign-in window" "CONNEXION OK" "${login[@]}" dbus-run-session $PY tests/connexion_test.py
+check "upgrade from 1.3" "MIGRATION OK" $PY tests/migration_test.py
 check "language switch" "LANGUE OK" dbus-run-session $PY tests/changement_langue_test.py
 check "files, streaming, copies" "UI OK" dbus-run-session $PY tests/ui_test.py
 TESTHOME=$(mktemp -d); mount -t tmpfs -o size=400M tmpfs "$TESTHOME" || exit 1

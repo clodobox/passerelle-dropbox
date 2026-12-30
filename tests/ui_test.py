@@ -34,7 +34,7 @@ def empty(): assert W().files.names()==[]
 def folder(): W().stack.set_visible_child_name("folder")
 def on(): W().folder.switch.set_active(True)
 def mounted():
-    assert m.is_mounted(H+"/"+m.T("Dropbox en ligne")); assert os.path.exists(m.AUTOSTART); assert "CV Marie.pdf" in os.listdir(H+"/"+m.T("Dropbox en ligne"))
+    assert m.is_mounted(H+"/Dropbox"); assert os.path.exists(m.AUTOSTART); assert "CV Marie.pdf" in os.listdir(H+"/Dropbox")
 def backups():
     W().stack.set_visible_child_name("backups")
     os.environ["RCLONE_BWLIMIT"]="12M"
@@ -49,10 +49,10 @@ def okdlg(): [t.response(Gtk.ResponseType.OK) for t in Gtk.Window.list_toplevels
 def close(): W().closing(); assert not W().get_visible()
 def reopen(): W().present()
 def off(): app.set_mount("Dropbox",False)
-def unmounted(): assert not m.is_mounted(H+"/"+m.T("Dropbox en ligne"))
+def unmounted(): assert not m.is_mounted(H+"/Dropbox")
 def on2(): app.set_mount("Dropbox",True)
 def disc(): app.disconnect_account()
-def disced(): assert W().root.get_visible_child_name()=="welcome"; assert not app.settings.backups; assert not os.path.exists(m.AUTOSTART); assert not m.is_mounted(H+"/"+m.T("Dropbox en ligne")); print("UI OK")
+def disced(): assert W().root.get_visible_child_name()=="welcome"; assert not app.settings.backups; assert not os.path.exists(m.AUTOSTART); assert not m.is_mounted(H+"/Dropbox"); print("UI OK")
 def end(): app.leave()
 steps=[(1500,snap("1-bienvenue")),(1,connect),(2000,check_list),(1,sel),(400,snap("2-fichiers")),(1,upload),(2500,uploaded),(1,fetch),(2500,fetched),(1,ops),(3500,opsok),(1,enter),(1200,empty),(1,snap("3-vide")),(1,folder),(500,on),(4000,mounted),(1,snap("4-dossier")),(1,backups),(2500,snap("5-copies")),(7000,backed),(1,dlg),(900,snap("6-dialogue")),(1,closedlg),(400,pick),(1200,snap("7-choix")),(1,okdlg),(500,close),(500,reopen),(1,off),(3000,unmounted),(1,on2),(3000,mounted),(1,disc),(4000,disced),(1,end)]
 def nxt():

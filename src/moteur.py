@@ -9,12 +9,13 @@ import subprocess
 import threading
 import time
 import uuid
+from hashlib import sha1
 
 from langue import CONFIG_DIR, DECIMAL, SETTINGS, T
 
 APP_ID = "io.github.passerelle.Dropbox"
 APP_NAME = T("Passerelle pour Dropbox")
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 BUNDLED = "/usr/lib/passerelle-dropbox/rclone"
 REMOTE_TYPES = ("dropbox",)
 
@@ -27,7 +28,7 @@ DATA_DIR = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(_home, "
 CACHE_ROOT = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(_home, ".cache"), "rclone")
 GO = 1_000_000_000
 PREFS = {"cache_max": 10, "keep": 168, "min_free": 5, "policy": "free", "every": 15,
-         "base": os.path.join(_home, T("Dropbox hors ligne"))}
+         "base": os.path.join(DATA_DIR, "local")}
 
 
 # ---------------------------------------------------------------- rclone
@@ -365,6 +366,43 @@ class Settings:
                 pass
 
         self.data["prefs"] = {**PREFS, **self.data["prefs"]}
+        self._single_folder()
+
+    def _single_folder(self):
+        """Jusqu'à la version 1.3, il y avait deux dossiers, « en ligne » et « hors ligne ».
+        Tout tient désormais dans un seul : on déplace ce qui vient des anciens."""
+        base, new = self.prefs["base"], PREFS["base"]
+        if base in [os.path.join(_home, n) for n in ("Dropbox hors ligne", "Dropbox offline")]:
+            try:
+                if os.path.isdir(base) and not os.path.exists(new):
+                    os.makedirs(os.path.dirname(new), exist_ok=True)
+                    os.rename(base, new)
+                if not os.path.exists(base):
+                    for p in self.pins:
+                        # « ready » à faux : la prochaine synchronisation réunit les deux côtés
+                        p["local"], p["ready"] = os.path.join(new, *p["folder"].split("/")), False
+                        p.setdefault("linked", True)
+                    self.prefs["base"] = new
+            except OSError as e:
+                log(T("déplacement impossible : {0}", e))
+        for remote, conf in self.data["mounts"].items():
+            old = [os.path.join(_home, n + mount_suffix(remote))
+                   for n in ("Dropbox en ligne", "Dropbox online")]
+            wanted = default_mount(remote)
+            if conf["path"] in old and wanted not in old and not is_mounted(conf["path"]):
+                try:
+                    if os.path.isdir(conf["path"]):
+                        os.rmdir(conf["path"])          # échoue s'il contient quelque chose
+                    conf["path"] = wanted
+                except OSError:
+                    pass
+        for p in self.pins:
+            p.setdefault("linked", p["ready"])
+
+    def links(self, remote):
+        """{dossier Dropbox: copie locale} à montrer dans le dossier Dropbox."""
+        return {p["folder"]: p["local"] for p in self.pins
+                if p["remote"] == remote and p["linked"] and os.path.isdir(p["local"])}
 
     @property
     def prefs(self):
@@ -417,9 +455,19 @@ class Settings:
         self.save()
 
 
+def mount_suffix(remote):
+    return "" if remote == "Dropbox" else " " + re.sub(r"[^\w -]", "_", remote)
+
+
 def default_mount(remote):
-    suffix = "" if remote == "Dropbox" else " " + re.sub(r"[^\w -]", "_", remote)
-    return os.path.join(_home, T("Dropbox en ligne") + suffix)
+    """~/Dropbox, sauf s'il sert déjà (à l'application officielle, par exemple)."""
+    path = os.path.join(_home, "Dropbox" + mount_suffix(remote))
+    try:
+        if not os.path.lexists(path) or is_mounted(path) or not os.listdir(path):
+            return path
+    except OSError:
+        pass
+    return os.path.join(_home, T("Dropbox en ligne") + mount_suffix(remote))
 
 
 def overlaps(a, b):
@@ -442,7 +490,7 @@ SYNC = ["--create-empty-src-dirs", "--resilient", "--recover", "--max-lock", "2m
 
 def new_pin(remote, folder, base):
     return {"id": uuid.uuid4().hex, "remote": remote, "folder": folder,
-            "local": os.path.join(base, *folder.split("/")), "ready": False, "paused": False,
+            "local": os.path.join(base, *folder.split("/")), "ready": False, "linked": False, "paused": False,
             "last_try": 0, "last_ok": 0, "error": None, "blocked": None}
 
 
@@ -591,13 +639,26 @@ def unpin_job(p, base):
 
 # ---------------------------------------------------------------- cache du streaming
 
-def cache_dirs(remote):
-    return os.path.join(CACHE_ROOT, "vfs", remote), os.path.join(CACHE_ROOT, "vfsMeta", remote)
+def union_name(remote):
+    return "PASSERELLE_" + sha1(remote.encode()).hexdigest()[:10].upper()
+
+
+def cache_names(remote):
+    """Un compte a un cache sous son nom, ou sous celui de l'assemblage avec les dossiers locaux."""
+    try:
+        found = os.listdir(os.path.join(CACHE_ROOT, "vfs"))
+    except OSError:
+        return []
+    return [n for n in found if n == remote or n.startswith(union_name(remote))]
 
 
 def cache_files(remote):
     """(dernier accès, octets sur disque, en attente d'envoi, fichier, fiche)"""
-    data, meta = cache_dirs(remote)
+    return [f for name in cache_names(remote) for f in _cache_files(name)]
+
+
+def _cache_files(name):
+    data, meta = os.path.join(CACHE_ROOT, "vfs", name), os.path.join(CACHE_ROOT, "vfsMeta", name)
     found = []
     for folder, _dirs, files in os.walk(data):
         for f in files:
@@ -640,7 +701,7 @@ def backup_problem(b, settings):
         return T("Le dossier « {0} » est introuvable. Le disque est-il bien branché ?", b['local'])
     for m in settings.data["mounts"].values():
         if overlaps(b["local"], m["path"]) and (m["on"] or is_mounted(m["path"])):
-            return (T("Ce dossier contient, ou se trouve dans, le dossier « Dropbox en ligne ». "
+            return (T("Ce dossier contient, ou se trouve dans, votre dossier Dropbox. "
                       "Choisissez un autre dossier pour éviter que Dropbox se copie dans "
                       "lui-même."))
     for p in settings.pins:
@@ -690,15 +751,122 @@ def fusermount(path):
     return False
 
 
+def clear_links(path, base):
+    """Retire d'un dossier Dropbox arrêté les raccourcis posés par show_links."""
+    if not os.path.isdir(path) or is_mounted(path):
+        return
+    ours = [f for f, _dirs, _files in os.walk(path) if os.stat(f).st_mode & 0o777 == 0o555]
+    for folder in ours:
+        os.chmod(folder, 0o755)
+    for folder in reversed(ours):           # les sous-dossiers d'abord
+        for name in os.listdir(folder):
+            full = os.path.join(folder, name)
+            if os.path.islink(full) and inside(os.readlink(full), base):
+                os.remove(full)
+        if folder != path and not os.listdir(folder):
+            os.rmdir(folder)
+
+
+def show_links(path, base, links):
+    """Streaming arrêté : montre quand même les dossiers locaux au même endroit. Le dossier est en
+    lecture seule, car un fichier posé là ne partirait pas vers Dropbox."""
+    if is_mounted(path):
+        return
+    wanted = {os.path.join(path, *folder.split("/")): local for folder, local in links.items()}
+    present = {}
+    for folder, dirs, files in os.walk(path):
+        for name in dirs + files:
+            full = os.path.join(folder, name)
+            if os.path.islink(full):
+                present[full] = os.readlink(full)
+    if wanted and wanted == present:
+        return
+    clear_links(path, base)
+    if not links:
+        return
+    os.makedirs(path, exist_ok=True)
+    if os.listdir(path):
+        return                              # l'utilisateur y a mis des fichiers : on n'y touche pas
+    folders = {path}
+    for link, local in wanted.items():
+        os.makedirs(os.path.dirname(link), exist_ok=True)
+        os.symlink(local, link)
+        while inside(os.path.dirname(link), path):
+            link = os.path.dirname(link)
+            folders.add(link)
+    for folder in folders:
+        os.chmod(folder, 0o555)
+
+
+def glob_escape(text):
+    return re.sub(r"([\\*?\[\]{}])", r"\\\1", text)
+
+
 class Mount:
-    def __init__(self, remote, path, prefs):
-        self.remote, self.path, self.prefs = remote, path, prefs
+    """Le dossier Dropbox. Sans dossier local, c'est un montage rclone ordinaire. Sinon, rclone
+    assemble Dropbox (moins ces dossiers) et un petit dossier de raccourcis vers les copies locales."""
+
+    def __init__(self, remote, path, settings):
+        self.remote, self.path, self.settings = remote, path, settings
+        self.shown = None               # ce que montre le montage en cours, voir _wanted (None : inconnu)
         self.proc = None
         self.lock = threading.RLock()
+
+    @property
+    def prefs(self):
+        return self.settings.prefs
+
+    def outdated(self):
+        """Le dossier est actif mais ne montre pas (encore) les bons dossiers locaux."""
+        return is_mounted(self.path) and self.shown != self._wanted()
+
+    def _wanted(self):
+        """(assemblage ou non, raccourcis)"""
+        links = self.settings.links(self.remote)
+        union = bool(links)
+        # Changer d'assemblage change de cache : d'abord finir les envois en attente dans l'ancien.
+        for name in cache_names(self.remote):
+            plain = name == self.remote
+            if plain == union and any(f[2] for f in _cache_files(name)):
+                return (False, {}) if plain else (True, links)
+        return union, links
+
+    def _source(self, union, links):
+        """(source rclone, options, environnement)"""
+        if not union:
+            return f"{self.remote}:", [], None
+        name = union_name(self.remote)
+        # un dossier neuf à chaque fois : rclone peut encore lire le précédent
+        overlay = os.path.join(DATA_DIR, "raccourcis", name)
+        previous = overlay + ".ancien"
+        shutil.rmtree(previous, ignore_errors=True)
+        if os.path.isdir(overlay):
+            os.rename(overlay, previous)
+        os.makedirs(overlay)
+        options = ["--vfs-links"]
+        for folder, local in sorted(links.items()):
+            card = os.path.join(overlay, *folder.split("/")) + ".rclonelink"
+            os.makedirs(os.path.dirname(card), exist_ok=True)
+            with open(card, "w", encoding="utf-8") as f:
+                f.write(local)
+            options += ["--exclude", f"/{glob_escape(folder)}/**"]
+        prefix = f"RCLONE_CONFIG_{name}_"
+        quoted = " ".join('"' + u.replace('"', '""') + '"' for u in (self.remote + ":", overlay + ":ro"))
+        return f"{name}:", options, {
+            **os.environ, prefix + "TYPE": "union", prefix + "UPSTREAMS": quoted,
+            # tout ce qui s'écrit va dans Dropbox ; les raccourcis sont en lecture seule
+            prefix + "CREATE_POLICY": "ff", prefix + "SEARCH_POLICY": "ff", prefix + "ACTION_POLICY": "epall"}
 
     def start(self):
         with self.lock:
             self._start()
+
+    def show_links(self):
+        with self.lock:
+            try:
+                show_links(self.path, self.prefs["base"], self.settings.links(self.remote))
+            except OSError as e:
+                log(f"{self.path} : {e}")
 
     def _start(self):
         """À appeler hors du fil graphique. Rend la main quand le dossier est prêt."""
@@ -709,6 +877,7 @@ class Mount:
             except OSError:
                 fusermount(self.path)       # reste d'un arrêt brutal
         try:
+            clear_links(self.path, self.prefs["base"])
             os.makedirs(self.path, exist_ok=True)
             if os.listdir(self.path):
                 raise RcloneError(T("Le dossier « {0} » contient déjà des fichiers. Choisissez "
@@ -718,15 +887,22 @@ class Mount:
             raise RcloneError(T("Impossible d'utiliser « {0} » : {1}.", self.path, e.strerror)) from None
         os.makedirs(os.path.dirname(LOG), exist_ok=True)
         errpath = LOG + ".dossier"
+        shown = union, links = self._wanted()
+        source, options, env = self._source(union, links)
         with open(errpath, "w", encoding="utf-8") as err:
             self.proc = subprocess.Popen(
-                command("mount", f"{self.remote}:", self.path, "--vfs-cache-mode", "full",
+                command("mount", source, self.path, *options, "--vfs-cache-mode", "full",
                         "--vfs-cache-max-size", f"{self.prefs['cache_max'] * GO}B",
                         "--vfs-cache-min-free-space", f"{self.prefs['min_free'] * GO}B",
                         "--vfs-cache-max-age", f"{self.prefs['keep']}h" if self.prefs["keep"] else "off",
-                        "--cache-dir", CACHE_ROOT, "--dir-cache-time", "5m",
-                        "--poll-interval", "30s"),
-                stdin=subprocess.DEVNULL, stdout=err, stderr=err, start_new_session=True)
+                        "--cache-dir", CACHE_ROOT,
+                        # l'assemblage n'est pas prévenu des changements faits ailleurs : il relit plus souvent
+                        "--dir-cache-time", "1m" if union else "5m",
+                        "--poll-interval", "30s",
+                        # sans Internet, ne pas bloquer longtemps le gestionnaire de fichiers
+                        "--low-level-retries", "2", "--contimeout", "10s"),
+                stdin=subprocess.DEVNULL, stdout=err, stderr=err, start_new_session=True, env=env)
+        self.shown = shown
         end = time.time() + 40
         while time.time() < end and self.proc.poll() is None:
             if is_mounted(self.path):
@@ -767,6 +943,18 @@ class Mount:
                 self.release()
                 self._start()
 
+    def update_links(self):
+        """Met le dossier Dropbox en accord avec les dossiers locaux. Vrai si c'est fait."""
+        with self.lock:
+            if self.outdated():
+                try:
+                    self.restart()
+                except RcloneError:
+                    return False            # un fichier est ouvert : on réessaiera
+            elif not is_mounted(self.path):
+                self.show_links()
+            return not self.outdated()
+
     def clear_cache(self, need=None):
         """Efface du cache les fichiers les moins récents, jusqu'à need octets (tout si None).
         Les modifications pas encore envoyées à Dropbox sont toujours gardées."""
@@ -774,10 +962,13 @@ class Mount:
             active = is_mounted(self.path)
             if active:
                 self.release()
+            if need is None:
+                # au passage, l'ancien cache d'un compte qui a changé d'assemblage
+                need = float("inf")
             freed = 0
             try:
                 for _t, size, dirty, full, card in sorted(cache_files(self.remote)):
-                    if need is not None and freed >= need:
+                    if freed >= need:
                         break
                     if not dirty:
                         os.remove(full)

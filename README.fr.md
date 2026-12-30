@@ -9,8 +9,9 @@ Une application graphique simple pour utiliser Dropbox sous Linux sans jamais ou
 ## Ce qu'elle fait
 
 - **Mes fichiers :** parcourir, envoyer (glisser-déposer possible), télécharger, renommer, supprimer, créer des liens de partage.
-- **Streaming :** tout Dropbox apparaît comme un dossier dans le gestionnaire de fichiers. Un fichier n'est téléchargé que lorsqu'on l'ouvre.
-- **Dossiers en local :** les dossiers choisis sont gardés en entier sur l'ordinateur et synchronisés dans les deux sens.
+- **Un seul dossier Dropbox :** tout Dropbox apparaît dans le gestionnaire de fichiers. Les fichiers sont en streaming, c'est-à-dire téléchargés seulement quand on les ouvre.
+- **Dossiers en local :** les dossiers choisis sont gardés en entier sur l'ordinateur et synchronisés dans les deux sens. Ils restent à leur place dans le dossier Dropbox, marqués d'une flèche, et marchent sans Internet.
+- **Icône près de l'horloge :** elle montre si tout est à jour, en cours de synchronisation ou à vérifier.
 - **Copies de dossiers :** vers Dropbox ou l'inverse, à la demande ou automatiquement. Une copie ne supprime jamais rien.
 - **Réglages d'espace disque :** taille et durée du cache, espace à laisser libre, que faire quand la place manque.
 - **Français et anglais,** selon la langue du système ou au choix dans le menu.
@@ -23,7 +24,7 @@ Une application graphique simple pour utiliser Dropbox sous Linux sans jamais ou
 2. Double-cliquer dessus, puis choisir Installer.
 3. Ouvrir **Passerelle pour Dropbox** et connecter son compte.
 
-Il faut un PC 64 bits (amd64) avec Ubuntu 22.04, Debian 12, Linux Mint 21 ou plus récent. Les quelques dépendances (Python 3, GTK 3, FUSE) sont déjà présentes sur la plupart des bureaux.
+Il faut un PC 64 bits (amd64) avec Ubuntu 22.04, Debian 12, Linux Mint 21 ou plus récent. Les quelques dépendances (Python 3, GTK 3, FUSE, AppIndicator) sont déjà présentes sur la plupart des bureaux.
 
 ## État du projet
 
@@ -32,6 +33,8 @@ Les tests utilisent un Dropbox simulé (connexion, transferts, streaming, confli
 ## Bon à savoir
 
 - Les comptes sont enregistrés dans la configuration habituelle de rclone (`~/.config/rclone/rclone.conf`). Toute personne qui peut lire ce fichier a accès au compte.
+- Les fichiers en local sont rangés dans `~/.local/share/passerelle-dropbox/local` (modifiable) et apparaissent dans le dossier Dropbox sous forme de raccourcis. Désinstaller l'application ne les supprime pas.
+- GNOME sans modification, comme sur Debian, cache ces icônes tant que l'extension AppIndicator n'est pas activée. Ubuntu, KDE, Cinnamon et Xfce les affichent.
 - Si un rclone plus récent est installé sur le système, l'application l'utilise.
 - Si plus de la moitié d'un dossier en local disparaît d'un côté, la synchronisation s'arrête et demande votre accord avant de supprimer quoi que ce soit.
 

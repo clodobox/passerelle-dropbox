@@ -10,7 +10,20 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import GLib  # noqa: E402
+
+# Avant le chargement de GTK : la barre des tâches s'en sert pour trouver l'icône.
+GLib.set_prgname("passerelle-dropbox")
+
+from gi.repository import Gdk, Gio, Gtk, Pango  # noqa: E402
+
+for _name in ("AyatanaAppIndicator3", "AppIndicator3"):
+    try:
+        gi.require_version(_name, "0.1")
+        AppIndicator = getattr(__import__("gi.repository", fromlist=[_name]), _name)
+        break
+    except (ValueError, ImportError, AttributeError):
+        AppIndicator = None
 
 import langue  # noqa: E402
 import moteur as m  # noqa: E402
@@ -630,9 +643,9 @@ class FolderPage(Gtk.ScrolledWindow):
         # -- streaming
         self.switch = Gtk.Switch(valign=Gtk.Align.CENTER)
         self.switch.connect("notify::active", self.toggled)
-        self.switch.get_accessible().set_name(T("Dropbox en streaming"))
+        self.switch.get_accessible().set_name(T("Fichiers en ligne dans le dossier Dropbox"))
         head = box(False)
-        head.pack_start(label(T("Tout Dropbox en streaming"), "titre"), True, True, 0)
+        head.pack_start(label(T("Votre dossier Dropbox"), "titre"), True, True, 0)
         head.pack_end(self.switch, False, False, 0)
         self.state = label()
         self.open_b = button(T("Ouvrir"), self.open, "folder-open-symbolic", "suggested-action")
@@ -694,9 +707,9 @@ class FolderPage(Gtk.ScrolledWindow):
         space_title = label(T("Espace disque"), "titre", margin_top=18)
         page = box(spacing=12, margin=30, children=[
             head,
-            label(T("Un dossier apparaît dans votre gestionnaire de fichiers avec tout votre "
-                    "Dropbox. Un fichier n'est téléchargé que lorsque vous l'ouvrez, puis reste "
-                    "un moment dans le cache pour se rouvrir plus vite.")),
+            label(T("Un seul dossier, dans votre gestionnaire de fichiers, avec tout votre Dropbox. Un "
+                    "fichier n'est téléchargé que lorsque vous l'ouvrez, puis reste un moment dans le "
+                    "cache. Les dossiers gardés en local y sont aussi, marqués d'une flèche.")),
             self.state, box(False, children=[self.open_b, self.path_b]), cache,
             pins_head,
             label(T("Ces dossiers sont copiés en entier sur cet ordinateur et marchent sans "
@@ -736,6 +749,10 @@ class FolderPage(Gtk.ScrolledWindow):
 
     # -- affichage
     def refresh(self):
+        self.refresh_state()
+        self.refresh_pins()
+
+    def refresh_state(self):
         if not self.app.remote:
             return
         remote = self.app.remote
@@ -746,24 +763,39 @@ class FolderPage(Gtk.ScrolledWindow):
         self.switch.set_active(conf["on"])
         self.updating = False
         self.switch.set_sensitive(not busy)
-        self.open_b.set_sensitive(active and not busy)
+        self.open_b.set_sensitive((active or os.path.isdir(conf["path"])) and not busy)
         self.path_b.set_sensitive(not conf["on"] and not busy)
         self.clear_b.set_sensitive(not busy)
         where = pretty(conf["path"])
+        pins = [p for p in self.app.settings.pins if p["remote"] == remote]
         self.state.set_text(T("Un instant…") if busy else T("✓ Actif : {0}", where) if active
                             else T("En pause, nouvelle tentative bientôt : {0}", where) if conf["on"]
+                            else T("Streaming désactivé : seuls les dossiers en local sont dans {0}", where) if pins
                             else T("Désactivé. Emplacement prévu : {0}", where))
-        pins = [p for p in self.app.settings.pins if p["remote"] == remote]
+        mount = self.app.mounts.get(remote)
+        if active and not busy and mount and mount.shown and mount.shown[1] != self.app.settings.links(remote):
+            self.state.set_text(self.state.get_text() + "\n" + T(
+                "Un changement de dossier local sera visible ici dès que les fichiers ouverts seront fermés."))
+        self.refresh_usage()
+
+    def refresh_pins(self):
+        remote = self.app.remote
+        if not remote:
+            return
         for r in self.list.get_children():
             r.destroy()
-        for p in pins:
-            self.list.add(self.row(p))
+        for p in self.app.settings.pins:
+            if p["remote"] == remote:
+                self.list.add(self.row(p))
         self.list.show_all()
         base = self.app.settings.prefs["base"]
-        self.base_l.set_text(T("Emplacement : {0}", pretty(base)))
+        self.base_l.set_text(T("Fichiers rangés dans : {0}", pretty(base)))
         self.base_b.set_sensitive(not self.app.settings.pins)
         self.base_b.set_tooltip_text(T("Repassez d'abord tous les dossiers en streaming.")
                                      if self.app.settings.pins else None)
+
+    def refresh_usage(self):
+        remote = self.app.remote
         self.usage_id += 1
         ticket = self.usage_id
 
@@ -806,7 +838,7 @@ class FolderPage(Gtk.ScrolledWindow):
             buttons += [now, button(T("Pause"), lambda: self.app.pause_pin(p, True))]
         stream = button(T("Passer en streaming"), lambda: self.unpin(p))
         stream.set_sensitive(not running)
-        go = button("", lambda: self.open_path(p["local"]), "folder-open-symbolic", tip=T("Ouvrir le dossier"))
+        go = button("", lambda: self.open_path(self.app.visible_path(p)), "folder-open-symbolic", tip=T("Ouvrir le dossier"))
         go.set_sensitive(os.path.isdir(p["local"]))
         line = box(spacing=6)
         line.get_style_context().add_class("carte")
@@ -876,7 +908,8 @@ class FolderPage(Gtk.ScrolledWindow):
             message(self.win, T("Impossible de garder ce dossier en local"), problem, Gtk.MessageType.WARNING)
             return
         p = m.new_pin(remote, folder, settings.prefs["base"])
-        text = T("« {0} » sera copié en entier dans :\n{1}", folder, pretty(p['local']))
+        text = T("« {0} » sera copié en entier sur cet ordinateur et marchera sans Internet. Il reste à "
+                 "sa place dans votre dossier Dropbox.", folder)
         if os.path.isdir(p["local"]) and os.listdir(p["local"]):
             text += (T("\n\nCe dossier contient déjà des fichiers : ils seront réunis avec ceux de "
                        "Dropbox. En cas de différence, la version la plus récente l'emporte."))
@@ -1237,6 +1270,55 @@ class Window(Gtk.ApplicationWindow):
         return True
 
 
+# ------------------------------------------------------------------ icône de la barre
+
+class Tray:
+    """Icône près de l'horloge : état d'un coup d'œil et accès rapide."""
+
+    def __init__(self, app):
+        self.app, self.state = app, None
+        self.menu = Gtk.Menu()
+        self.status = Gtk.MenuItem(label="…", sensitive=False)
+        self.menu.append(self.status)
+        self.menu.append(Gtk.SeparatorMenuItem())
+        self.actions = []
+        for text, action in ((T("Ouvrir mon dossier Dropbox"), app.open_folder),
+                             (T("Afficher la fenêtre"), lambda: app.win.present()),
+                             (T("Tout synchroniser maintenant"), app.sync_all),
+                             (None, None), (T("Quitter complètement"), app.ask_quit)):
+            item = Gtk.MenuItem(label=text) if text else Gtk.SeparatorMenuItem()
+            if action:
+                item.connect("activate", lambda _, a=action: a())
+            self.menu.append(item)
+            self.actions.append(item)
+        self.menu.show_all()
+        if AppIndicator:
+            self.icon = AppIndicator.Indicator.new(
+                "passerelle-dropbox", "passerelle-dropbox", AppIndicator.IndicatorCategory.APPLICATION_STATUS)
+            self.icon.set_title(m.APP_NAME)
+            self.icon.set_menu(self.menu)
+            self.icon.set_secondary_activate_target(self.actions[1])     # clic du milieu
+            self.icon.set_status(AppIndicator.IndicatorStatus.ACTIVE)
+        else:
+            self.icon = Gtk.StatusIcon(title=m.APP_NAME)
+            self.icon.connect("activate", lambda *_: app.win.present())
+            self.icon.connect("popup-menu", lambda i, b, t: self.menu.popup(
+                None, None, Gtk.StatusIcon.position_menu, i, b, t))
+
+    def show(self, name, text, connected):
+        if self.state == (name, text, connected):
+            return
+        self.state = name, text, connected
+        self.status.set_label(text)
+        for item in (self.actions[0], self.actions[2]):
+            item.set_sensitive(connected)
+        if AppIndicator:
+            self.icon.set_icon_full(name, text)
+        else:
+            self.icon.set_from_icon_name(name)
+            self.icon.set_tooltip_text(text)
+
+
 # ------------------------------------------------------------------ application
 
 class App(Gtk.Application):
@@ -1246,7 +1328,8 @@ class App(Gtk.Application):
         self.names, self.remote, self.login_proc = [], None, None
         self.mounts, self.mounting, self.retry = {}, set(), {}
         self.leaving = self.restart = False
-        self.shown = self.resynced = None
+        self.shown = self.resynced = self.tray = None
+        self.linking = False
 
     def do_startup(self):
         Gtk.Application.do_startup(self)
@@ -1263,6 +1346,8 @@ class App(Gtk.Application):
         for s in (signal.SIGTERM, signal.SIGINT):
             GLib.unix_signal_add(GLib.PRIORITY_HIGH, s, self.leave)
         self.win = Window(self)
+        self.tray = Tray(self)
+        self.update_tray()
         self.hold()
         self.reload()
         GLib.timeout_add_seconds(20, self.tick)
@@ -1281,6 +1366,7 @@ class App(Gtk.Application):
     def reload(self, prefer=None):
         def done(names, error):
             self.names = names or []
+            self.update_tray()
             if not self.names:
                 self.remote = None
                 self.win.show_view("welcome", error)
@@ -1327,7 +1413,7 @@ class App(Gtk.Application):
         for key in [x["id"] for x in self.settings.pins + self.settings.backups if x["remote"] == remote]:
             self.sync_jobs.cancel(key)
         mount = self.mounts.pop(remote, None) or m.Mount(
-            remote, self.settings.mount(remote)["path"], self.settings.prefs)
+            remote, self.settings.mount(remote)["path"], self.settings)
 
         def work():
             mount.stop()
@@ -1348,7 +1434,7 @@ class App(Gtk.Application):
             return
         conf["on"] = on
         self.mounting.add(remote)
-        mount = self.mounts.setdefault(remote, m.Mount(remote, conf["path"], self.settings.prefs))
+        mount = self.mounts.setdefault(remote, m.Mount(remote, conf["path"], self.settings))
         mount.path = conf["path"]
         self.win.folder.refresh()
 
@@ -1361,7 +1447,31 @@ class App(Gtk.Application):
                     message(self.win, T("Dossier non disponible"), error, Gtk.MessageType.ERROR)
             self.settings.save()
             self.win.folder.refresh()
-        in_thread(mount.start if on else mount.stop, done)
+        def stop():
+            mount.stop()
+            mount.show_links()
+        in_thread(mount.start if on else stop, done)
+
+    def visible_path(self, p):
+        """Le dossier local tel qu'on le voit dans le dossier Dropbox, s'il y est déjà."""
+        path = os.path.join(self.settings.mount(p["remote"])["path"], *p["folder"].split("/"))
+        return path if os.path.islink(path) else p["local"]
+
+    def update_links(self):
+        """Accorde les dossiers Dropbox avec la liste des dossiers locaux, en arrière-plan."""
+        todo = [r for r in self.names if r not in self.mounting]
+        if self.linking or self.leaving or not todo:
+            return
+        self.linking = True
+        objects = [self.mount_object(r) for r in todo]
+
+        def done(_, error):
+            self.linking = False
+            if error:
+                m.log(error)
+            if self.win.stack.get_visible_child_name() == "folder" and error is None:
+                self.win.folder.refresh_state()
+        in_thread(lambda: [o.update_links() for o in objects], done)
 
     def mount_task(self, remotes, work, title):
         """Opération qui coupe un instant le streaming."""
@@ -1381,7 +1491,7 @@ class App(Gtk.Application):
 
     def mount_object(self, remote):
         return self.mounts.setdefault(
-            remote, m.Mount(remote, self.settings.mount(remote)["path"], self.settings.prefs))
+            remote, m.Mount(remote, self.settings.mount(remote)["path"], self.settings))
 
     def clear_cache(self, remote):
         self.mount_task([remote], self.mount_object(remote).clear_cache, T("Le cache n'a pas pu être vidé"))
@@ -1444,7 +1554,7 @@ class App(Gtk.Application):
             return
         previous = p["error"]
         if ok:
-            p.update(ready=True, last_ok=time.time(), error=None, blocked=None)
+            p.update(ready=True, linked=True, last_ok=time.time(), error=None, blocked=None)
         elif job.cancelled:
             pass
         else:
@@ -1458,6 +1568,7 @@ class App(Gtk.Application):
         if ok:
             self.resynced = None
             self.win.files.refresh_where()
+            self.update_links()
         self.settings.save()
         self.win.refresh_page()
         if p["error"] and p["error"] != previous:
@@ -1478,6 +1589,7 @@ class App(Gtk.Application):
             self.settings.save()
             self.win.files.refresh_where()
             self.win.refresh_page()
+            self.update_links()
         if not delete:
             forget()
             return
@@ -1497,6 +1609,40 @@ class App(Gtk.Application):
         self.sync_jobs.add(job)
         self.win.refresh_page()
 
+    # -- icône de la barre
+    def update_tray(self):
+        if not self.tray:
+            return
+        names = [p["folder"] for p in self.settings.pins if p["error"]]
+        names += [os.path.basename(b["local"]) for b in self.settings.backups if b["error"]]
+        job = self.jobs.current or self.sync_jobs.current
+        if not self.names:
+            state = "passerelle-dropbox", T("Aucun compte connecté")
+        elif job:
+            state = "passerelle-dropbox-sync", job.title
+        elif names:
+            state = "passerelle-dropbox-alerte", T("À vérifier : {0}", ", ".join(names))
+        else:
+            state = "passerelle-dropbox", T("Tout est à jour")
+        self.tray.show(*state, bool(self.names))
+
+    def open_folder(self):
+        conf = self.settings.mount(self.remote)
+        if m.is_mounted(conf["path"]) or os.path.isdir(conf["path"]) and os.listdir(conf["path"]):
+            self.win.folder.open_path(conf["path"])
+        else:                                   # rien à montrer : proposer de l'activer
+            self.win.stack.set_visible_child_name("folder")
+            self.win.present()
+
+    def sync_all(self):
+        for p in self.settings.pins:
+            if p["remote"] in self.names and not p["paused"] and not p["blocked"]:
+                self.sync_pin(p)
+        for b in self.settings.backups:
+            if b["remote"] in self.names and b["every"]:
+                self.run_backup(b, quiet=True)
+        self.win.files.load()
+
     # -- tâches de fond
     def tick(self):
         now = time.time()
@@ -1514,6 +1660,8 @@ class App(Gtk.Application):
                     and not self.sync_jobs.has(p["id"])
                     and m.is_due({**p, "every": self.settings.prefs["every"]}, now)):
                 self.sync_pin(p, quiet=True)
+        self.update_links()
+        self.update_tray()
         return True
 
     def run_backup(self, b, quiet=False):
@@ -1550,6 +1698,7 @@ class App(Gtk.Application):
         if job is jobs.current and not hidden:
             self.shown = jobs
             self.win.job_progress(jobs, job, stats)
+        self.update_tray()
         return False
 
     def busy(self):
@@ -1576,6 +1725,7 @@ class App(Gtk.Application):
                 job.done(ok, stats)
             if ok and not self.win.is_active():
                 self.notify(T("Terminé"), job.title)
+        self.update_tray()
         return False
 
     def notify(self, title, text):
@@ -1619,12 +1769,13 @@ class App(Gtk.Application):
                 time.sleep(0.1)
             for mount in list(self.mounts.values()):
                 mount.stop()
+                mount.show_links()      # les dossiers locaux restent accessibles
         in_thread(work, lambda *_: self.quit())
         return False
 
 
 def main():
-    GLib.set_prgname("passerelle-dropbox")
+    Gdk.set_program_class("passerelle-dropbox")
     GLib.set_application_name(m.APP_NAME)
     app = App()
     status = app.run(sys.argv)
